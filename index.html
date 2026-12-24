@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#080f1d">
+    <title>MISOL AI — твой помощник по здоровью</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="app">
+    <aside class="sidebar">
+        <div class="logo">
+            <div class="logo-icon">✦</div>
+            <div><h2>MISOL <span>AI</span></h2><small>YOUR HEALTH SPACE</small></div>
+        </div>
+        <div class="menu-title">ГЛАВНОЕ МЕНЮ</div>
+        <nav class="navigation">
+            <button class="nav-link active" data-page="home"><span>⌂</span>Главная</button>
+            <button class="nav-link" data-page="health"><span>♡</span>Моё здоровье</button>
+            <button class="nav-link" data-page="medicines"><span>✚</span>Лекарства</button>
+            <button class="nav-link" data-page="reminders"><span>◷</span>Напоминания</button>
+            <button class="nav-link" data-page="calendar"><span>▦</span>Календарь</button>
+            <button class="nav-link" data-page="assistant"><span>✧</span>MISOL AI</button>
+        </nav>
+        <div class="sidebar-bottom">
+            <div class="support-card">
+                <div class="support-icon">✦</div>
+                <h3>Заботься о себе</h3>
+                <p>Маленькие шаги сегодня — большое здоровье завтра.</p>
+            </div>
+            <button class="nav-link" data-page="settings"><span>⚙</span>Настройки</button>
+            <div class="profile">
+                <div class="avatar">M</div>
+                <div><strong>Мой профиль</strong><small>Личный кабинет</small></div>
+            </div>
+        </div>
+    </aside>
+    <main class="main-content">
+        <header class="topbar">
+            <div><div class="top-caption">ТВОЁ ПРОСТРАНСТВО ЗДОРОВЬЯ</div><h2 id="page-title">Главная</h2></div>
+            <div class="top-actions">
+                <div class="date-label" id="current-date"></div>
+                <button class="notification-button" data-go="reminders" title="Напоминания">♧</button>
+                <div class="top-avatar">M</div>
+            </div>
+        </header>
+        <section class="page active" id="home">
+            <div class="welcome-banner">
+                <div class="welcome-content">
+                    <div class="welcome-tag">✦ ДОБРО ПОЖАЛОВАТЬ В MISOL AI</div>
+                    <h1>Твоё здоровье.<br><span>Твоя забота.</span></h1>
+                    <p>Следи за самочувствием, управляй расписанием<br>и получай полезную информацию в одном месте.</p>
+                    <button class="primary-button" data-go="assistant">Спросить MISOL AI <span>→</span></button>
+                </div>
+                <div class="welcome-art"><div class="glow-circle"></div><div class="medical-symbol">✚</div><div class="orbit orbit-one"></div><div class="orbit orbit-two"></div><div class="floating-dot dot-one"></div><div class="floating-dot dot-two"></div></div>
+            </div>
+            <div class="section-heading"><div><h2>Обзор здоровья</h2><p>Твоя информация в одном месте</p></div><span class="live-label"><i></i> ЛИЧНЫЙ ОБЗОР</span></div>
+            <div class="stats-grid">
+                <div class="stat-card"><div class="stat-top"><span>♡</span><small>САМОЧУВСТВИЕ</small></div><h3>Мой дневник</h3><p>Записывай своё состояние</p><button class="text-button" data-go="health">Открыть дневник →</button></div>
+                <div class="stat-card"><div class="stat-top"><span>✚</span><small>ПРЕПАРАТЫ</small></div><h3>Справочник лекарств</h3><p>Поиск с помощью ИИ</p><button class="text-button" data-go="medicines">Открыть каталог →</button></div>
+                <div class="stat-card"><div class="stat-top"><span>◷</span><small>РАСПИСАНИЕ</small></div><h3>Напоминания</h3><p>Следи за назначениями</p><button class="text-button" data-go="reminders">Посмотреть →</button></div>
+            </div>
+            <div class="dashboard-grid">
+                <div class="panel"><div class="panel-heading"><div><h2>Ближайшие напоминания</h2><p>Твоё расписание приёма</p></div><button class="round-button" data-go="reminders">→</button></div><div id="home-reminders" class="reminder-preview"></div></div>
+                <div class="panel ai-panel"><div class="ai-orb">✧</div><div class="ai-label">ТВОЙ ИНТЕЛЛЕКТУАЛЬНЫЙ ПОМОЩНИК</div><h2>Есть вопросы<br>о здоровье?</h2><p>MISOL AI поможет разобраться в медицинских терминах и справочной информации.</p><button class="primary-button" data-go="assistant">Начать разговор →</button></div>
+            </div>
+            <div class="disclaimer">ⓘ MISOL AI предоставляет справочную информацию и не заменяет консультацию врача.</div>
+        </section>
+        <section class="page" id="health">
+            <div class="page-intro"><span class="eyebrow">ЛИЧНЫЙ ПРОФИЛЬ</span><h1>Моё здоровье</h1><p>Записывай самочувствие и наблюдай за изменениями.</p></div>
+            <div class="panel"><h2>Дневник самочувствия</h2><p class="muted">Добавляй личные заметки о своём состоянии.</p>
+                <form id="health-form" class="stack-form"><label for="health-feeling">Как ты себя чувствуешь?</label><select id="health-feeling" required><option value="">Выбери состояние</option><option>Отлично</option><option>Хорошо</option><option>Нормально</option><option>Не очень</option><option>Плохо</option></select><label for="health-note">Заметка</label><textarea id="health-note" placeholder="Опиши своё самочувствие..." rows="3"></textarea><button class="primary-button" type="submit">Сохранить запись</button></form>
+                <div id="health-history" class="history-list"></div>
+            </div>
+        </section>
+        <section class="page" id="medicines">
+            <div class="page-intro"><span class="eyebrow">MISOL SMART SEARCH</span><h1>Справочник лекарств</h1><p>Введи название препарата — MISOL AI найдёт сведения и покажет источники.</p></div>
+            <div class="medicine-search-panel"><form id="medicine-form" class="search-box"><span>⌕</span><input type="search" id="medicine-search" placeholder="Например: Мисол или Антигриппин..." autocomplete="off"><button class="primary-button" type="submit">Найти</button></form><div class="search-hint">✦ MISOL Search · поиск с помощью ИИ и веб-источников</div></div>
+            <div id="medicine-status" class="medicine-status"><div class="empty-icon">✚</div><h3>Какой препарат ищем?</h3><p>Введи торговое название, действующее вещество или международное название.</p></div>
+            <div id="medicine-results" class="medicine-results"></div>
+            <div class="medicine-source-note"><strong>Важно</strong><p>Ответ ИИ носит справочный характер. Регистрацию препарата в Казахстане проверяй отдельно по официальному реестру. Состав и инструкция могут различаться в зависимости от производителя и формы выпуска.</p><a href="https://register.ndda.kz/register.php/" target="_blank" rel="noopener">Государственный реестр лекарств Казахстана →</a></div>
+        </section>
+        <section class="page" id="reminders">
+            <div class="page-intro"><span class="eyebrow">ТВОЁ РАСПИСАНИЕ</span><h1>Напоминания</h1><p>Создавай расписание по назначению врача и отмечай приём.</p></div>
+            <div class="panel"><div class="panel-heading"><div><h2>Новое напоминание</h2><p>Заполни информацию о назначении</p></div></div>
+                <form id="reminder-form" class="stack-form"><label for="reminder-name">Название препарата</label><input id="reminder-name" type="text" placeholder="Например, препарат по назначению врача" required><div class="form-row"><div><label for="reminder-time">Время</label><input id="reminder-time" type="time" required></div><div><label for="reminder-date">Дата начала</label><input id="reminder-date" type="date" required></div></div><label for="reminder-note">Примечание (необязательно)</label><input id="reminder-note" type="text" placeholder="Например, согласно назначению врача"><button class="primary-button" type="submit">＋ Сохранить напоминание</button></form>
+            </div>
+            <div class="panel reminder-list-panel"><div class="panel-heading"><div><h2>Мои напоминания</h2><p>Сохранённые записи</p></div></div><div id="reminder-list"></div></div>
+        </section>
+        <section class="page" id="calendar">
+            <div class="page-intro"><span class="eyebrow">ПЛАНИРОВАНИЕ</span><h1>Медицинский календарь</h1><p>Просматривай даты своих напоминаний.</p></div>
+            <div class="panel"><div class="calendar-heading"><button class="round-button" id="calendar-prev">←</button><h2 id="calendar-month"></h2><button class="round-button" id="calendar-next">→</button></div><div class="calendar-grid" id="calendar-grid"></div><div id="calendar-events" class="calendar-events"></div></div>
+        </section>
+        <section class="page" id="assistant">
+            <div class="page-intro"><span class="eyebrow">ИНТЕЛЛЕКТУАЛЬНЫЙ ПОМОЩНИК</span><h1>MISOL AI</h1><p>Помощник для понимания медицинской информации.</p></div>
+            <div class="chat-panel"><div class="chat-header"><div class="ai-orb small-orb">✧</div><div><h3>MISOL AI</h3><small>Медицинский информационный помощник</small></div><span class="online-status">● ИИ-ПОМОЩНИК</span></div>
+                <div class="chat-messages" id="chat-messages"><div class="ai-message">Привет! Я MISOL AI ✨<br>Могу помочь разобраться в медицинских терминах и справочной информации о лекарствах. Что тебя интересует?</div></div>
+                <form class="chat-input-area" id="chat-form"><input type="text" id="chat-input" placeholder="Напиши свой вопрос..." autocomplete="off"><button type="submit">➤</button></form>
+                <p class="chat-note">Справочная информация, не диагноз и не назначение лечения.</p>
+            </div>
+        </section>
+        <section class="page" id="settings">
+            <div class="page-intro"><span class="eyebrow">ПЕРСОНАЛИЗАЦИЯ</span><h1>Настройки</h1><p>Управление приложением.</p></div>
+            <div class="panel"><h2>О MISOL AI</h2><p class="muted">Твой цифровой помощник для организации медицинской информации.</p><div class="settings-row"><span>Версия приложения</span><strong>1.1</strong></div><div class="settings-row"><span>ИИ-помощник</span><strong>OpenAI API</strong></div><div class="settings-row"><span>Хранение записей</span><strong>В этом браузере</strong></div><button class="secondary-button" id="clear-data">Очистить локальные данные</button></div>
+        </section>
+        <footer class="footer"><span>✦ MISOL AI</span><span>Технологии заботы о здоровье · 2026</span></footer>
+    </main>
+</div>
+<script src="script.js"></script>
+</body>
+</html>
