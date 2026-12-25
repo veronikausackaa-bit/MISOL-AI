@@ -1,3 +1,4 @@
+
 /* ==========================================
    MISOL AI — ОСНОВНАЯ ЛОГИКА ПРИЛОЖЕНИЯ
    ========================================== */
@@ -30,7 +31,9 @@ const pageNames = {
     settings: 'Настройки'
 };
 
-/* ПЕРЕКЛЮЧЕНИЕ РАЗДЕЛОВ */
+/* ==========================================
+   ПЕРЕКЛЮЧЕНИЕ РАЗДЕЛОВ
+   ========================================== */
 
 function openPage(pageId) {
     document.querySelectorAll('.page').forEach(page => {
@@ -41,7 +44,8 @@ function openPage(pageId) {
         button.classList.toggle('active', button.dataset.page === pageId);
     });
 
-    $('#page-title').textContent = pageNames[pageId] || 'MISOL AI';
+    const title = $('#page-title');
+    if (title) title.textContent = pageNames[pageId] || 'MISOL AI';
 
     if (pageId === 'reminders') renderReminders();
     if (pageId === 'calendar') renderCalendar();
@@ -57,10 +61,15 @@ document.querySelectorAll('[data-go]').forEach(button => {
     button.addEventListener('click', () => openPage(button.dataset.go));
 });
 
-/* ДАТА */
+/* ==========================================
+   ДАТА
+   ========================================== */
 
 function updateDate() {
-    $('#current-date').textContent = new Intl.DateTimeFormat('ru-RU', {
+    const element = $('#current-date');
+    if (!element) return;
+
+    element.textContent = new Intl.DateTimeFormat('ru-RU', {
         day: 'numeric',
         month: 'long',
         year: 'numeric'
@@ -69,7 +78,9 @@ function updateDate() {
 
 updateDate();
 
-/* ВСПОМОГАТЕЛЬНЫЕ ФУНКЦИИ */
+/* ==========================================
+   ВСПОМОГАТЕЛЬНЫЕ ФУНКЦИИ
+   ========================================== */
 
 function escapeHTML(value) {
     return String(value ?? '').replace(/[&<>"']/g, character => ({
@@ -98,18 +109,39 @@ function getText(value, limit = 900) {
 }
 
 /* ==========================================
+   ИЗБРАННОЕ
+   ========================================== */
+
+function toggleFavorite(item) {
+    const index = favorites.findIndex(saved => saved.key === item.key);
+
+    if (index >= 0) {
+        favorites.splice(index, 1);
+    } else {
+        favorites.push(item);
+    }
+
+    saveData('misol_favorites', favorites);
+}
+
+/* ==========================================
    MISOL SEARCH — ПОИСК ЛЕКАРСТВ
    ========================================== */
 
 function showMedicineMessage(title, message, loading = false) {
     const status = $('#medicine-status');
+    const results = $('#medicine-results');
+
+    if (!status || !results) return;
+
     status.style.display = 'block';
     status.innerHTML = `
         <div class="empty-icon">${loading ? '◌' : '✚'}</div>
         <h3>${escapeHTML(title)}</h3>
         <p>${escapeHTML(message)}</p>
     `;
-    $('#medicine-results').innerHTML = '';
+
+    results.innerHTML = '';
 }
 
 function formatAIText(value) {
@@ -118,183 +150,508 @@ function formatAIText(value) {
         .replace(/\n/g, '<br>');
 }
 
-async function askMISOL(question, mode = 'medicine') {
-    // GitHub Pages не запускает server.js, поэтому используем открытые API напрямую.
-    // Никаких секретных ключей или платных API в браузере нет.
-    const clean = String(question || '').trim();
-    if (!clean) throw new Error('Введите название препарата или вопрос.');
+/* ==========================================
+   РАСПОЗНАВАНИЕ НАЗВАНИЙ ЛЕКАРСТВ
+   ========================================== */
 
-    const rxUrl = new URL('https://rxnav.nlm.nih.gov/REST/approximateTerm.json');
-    rxUrl.searchParams.set('term', clean);
-    rxUrl.searchParams.set('maxEntries', '5');
+const medicineAliases = {
+    'флуоксетин': 'fluoxetine',
+    'флуксетин': 'fluoxetine',
+    'флуоксетина': 'fluoxetine',
+    'флуксетина': 'fluoxetine',
 
-    let candidates = [];
-    try {
-        const rxResponse = await fetch(rxUrl.toString(), { headers: { 'Accept': 'application/json' } });
-        if (rxResponse.ok) {
-            const rxData = await rxResponse.json();
-            candidates = rxData?.approximateGroup?.candidate || [];
+    'парацетамол': 'paracetamol',
+    'парацитомол': 'paracetamol',
+    'парацетамола': 'paracetamol',
+    'ацетаминофен': 'acetaminophen',
+
+    'ибупрофен': 'ibuprofen',
+    'ибупрафен': 'ibuprofen',
+    'аспирин': 'aspirin',
+    'ацетилсалициловая кислота': 'aspirin',
+
+    'амоксициллин': 'amoxicillin',
+    'амоксицилин': 'amoxicillin',
+    'азитромицин': 'azithromycin',
+    'азитрамицин': 'azithromycin',
+
+    'метронидазол': 'metronidazole',
+    'метранидазол': 'metronidazole',
+    'цетиризин': 'cetirizine',
+    'лоратадин': 'loratadine',
+
+    'омепразол': 'omeprazole',
+    'омипразол': 'omeprazole',
+    'метформин': 'metformin',
+    'метфармин': 'metformin',
+
+    'но-шпа': 'drotaverine',
+    'дротаверин': 'drotaverine',
+    'супрастин': 'chloropyramine',
+    'диазолин': 'mebhydrolin',
+
+    'эналаприл': 'enalapril',
+    'лозартан': 'losartan',
+    'аторвастатин': 'atorvastatin',
+    'ацикловир': 'acyclovir',
+    'диклофенак': 'diclofenac',
+    'кеторолак': 'ketorolac',
+    'фуросемид': 'furosemide',
+    'бисопролол': 'bisoprolol',
+    'левотироксин': 'levothyroxine',
+    'мелатонин': 'melatonin',
+    'витамин с': 'ascorbic acid'
+};
+
+const canonicalMedicineNames = {
+    fluoxetine: 'флуоксетин',
+    paracetamol: 'парацетамол',
+    acetaminophen: 'ацетаминофен',
+    ibuprofen: 'ибупрофен',
+    aspirin: 'аспирин',
+    amoxicillin: 'амоксициллин',
+    azithromycin: 'азитромицин',
+    metronidazole: 'метронидазол',
+    cetirizine: 'цетиризин',
+    loratadine: 'лоратадин',
+    omeprazole: 'омепразол',
+    metformin: 'метформин',
+    drotaverine: 'дротаверин',
+    chloropyramine: 'хлоропирамин',
+    mebhydrolin: 'мебгидролин',
+    enalapril: 'эналаприл',
+    losartan: 'лозартан',
+    atorvastatin: 'аторвастатин',
+    acyclovir: 'ацикловир',
+    diclofenac: 'диклофенак',
+    ketorolac: 'кеторолак',
+    furosemide: 'фуросемид',
+    bisoprolol: 'бисопролол',
+    levothyroxine: 'левотироксин',
+    melatonin: 'мелатонин'
+};
+
+function normalizeMedicineName(value) {
+    return String(value)
+        .toLowerCase()
+        .replace(/ё/g, 'е')
+        .replace(/[^a-zа-я0-9]/gi, '');
+}
+
+function levenshtein(a, b) {
+    const matrix = Array.from(
+        { length: a.length + 1 },
+        () => Array(b.length + 1).fill(0)
+    );
+
+    for (let i = 0; i <= a.length; i++) matrix[i][0] = i;
+    for (let j = 0; j <= b.length; j++) matrix[0][j] = j;
+
+    for (let i = 1; i <= a.length; i++) {
+        for (let j = 1; j <= b.length; j++) {
+            const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+
+            matrix[i][j] = Math.min(
+                matrix[i - 1][j] + 1,
+                matrix[i][j - 1] + 1,
+                matrix[i - 1][j - 1] + cost
+            );
         }
-    } catch (error) {
-        console.warn('RxNorm недоступен:', error);
     }
 
-    const terms = [];
-    terms.push(clean);
-    candidates
-        .filter(item => item.name && Number(item.score || 0) > 0)
-        .slice(0, 3)
-        .forEach(item => {
-            const ingredient = String(item.name).replace(/\s*\[[^\]]+\]/g, '').replace(/\s+\d+(?:\.\d+)?\s*(?:MG|MCG|G|ML).*$/i, '').trim();
-            if (ingredient && !terms.some(value => value.toLowerCase() === ingredient.toLowerCase())) terms.push(ingredient);
-        });
+    return matrix[a.length][b.length];
+}
 
+function recognizeMedicineName(input) {
+    const clean = input.toLowerCase().replace(/ё/g, 'е').trim();
+    const normalized = normalizeMedicineName(clean);
+
+    const exactKey = Object.keys(medicineAliases).find(
+        key => normalizeMedicineName(key) === normalized
+    );
+
+    if (exactKey) {
+        const english = medicineAliases[exactKey];
+
+        return {
+            english,
+            correction: exactKey !== clean
+                ? canonicalMedicineNames[english] || exactKey
+                : null
+        };
+    }
+
+    // Исправляем небольшие опечатки только среди известных названий
+    if (/^[а-яё -]+$/i.test(clean)) {
+        const possible = Object.keys(medicineAliases)
+            .map(name => ({
+                name,
+                english: medicineAliases[name],
+                distance: levenshtein(normalized, normalizeMedicineName(name))
+            }))
+            .filter(item =>
+                item.distance <= (normalized.length >= 9 ? 2 : 1)
+            )
+            .sort((a, b) => a.distance - b.distance);
+
+        if (
+            possible.length &&
+            (
+                possible.length === 1 ||
+                possible[0].distance < possible[1].distance
+            )
+        ) {
+            const match = possible[0];
+
+            return {
+                english: match.english,
+                correction: canonicalMedicineNames[match.english] || match.name
+            };
+        }
+    }
+
+    // Английское название можно искать напрямую
+    if (/^[a-z0-9 -]+$/i.test(clean)) {
+        return {
+            english: clean,
+            correction: null
+        };
+    }
+
+    return null;
+}
+
+/* ==========================================
+   ОСНОВНОЙ ПОИСК MISOL AI
+   ========================================== */
+
+async function askMISOL(question, mode = 'medicine') {
+    const clean = String(question || '').trim();
+
+    if (!clean) {
+        throw new Error('Введите название препарата или вопрос.');
+    }
+
+    const recognized = recognizeMedicineName(clean);
+
+    if (!recognized) {
+        return {
+            answer:
+                `Не удалось уверенно определить название «${clean}».\n\n` +
+                'Попробуй проверить написание или ввести международное название препарата латиницей. ' +
+                'MISOL не будет подставлять случайное похожее лекарство.',
+            sources: [
+                {
+                    title: 'Справочник RxNorm',
+                    url: 'https://rxnav.nlm.nih.gov/'
+                }
+            ]
+        };
+    }
+
+    const searchName = recognized.english;
     const fields = [
         'openfda.brand_name',
         'openfda.generic_name',
         'openfda.substance_name'
     ];
+
     let record = null;
-    let matchedTerm = clean;
     let lastError = null;
 
-    for (const term of terms.slice(0, 4)) {
-        const safeTerm = term.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
-        for (const field of fields) {
-            const url = new URL('https://api.fda.gov/drug/label.json');
-            url.searchParams.set('search', `${field}:"${safeTerm}"`);
-            url.searchParams.set('limit', '5');
-            try {
-                const response = await fetch(url.toString(), { headers: { 'Accept': 'application/json' } });
-                const data = await response.json().catch(() => ({}));
-                if (response.ok && Array.isArray(data.results) && data.results.length) {
-                    record = data.results[0];
-                    matchedTerm = term;
+    for (const field of fields) {
+        const url = new URL('https://api.fda.gov/drug/label.json');
+
+        const safeTerm = searchName
+            .replace(/\\/g, '\\\\')
+            .replace(/"/g, '\\"');
+
+        url.searchParams.set('search', `${field}:"${safeTerm}"`);
+        url.searchParams.set('limit', '5');
+
+        try {
+            const response = await fetch(url.toString(), {
+                headers: { Accept: 'application/json' }
+            });
+
+            const data = await response.json().catch(() => ({}));
+
+            if (response.ok && Array.isArray(data.results)) {
+                const exactRecord = data.results.find(item => {
+                    const values = [
+                        ...(item.openfda?.brand_name || []),
+                        ...(item.openfda?.generic_name || []),
+                        ...(item.openfda?.substance_name || [])
+                    ];
+
+                    return values.some(value =>
+                        normalizeMedicineName(value).includes(
+                            normalizeMedicineName(searchName)
+                        )
+                    );
+                });
+
+                if (exactRecord) {
+                    record = exactRecord;
                     break;
                 }
-                if (!response.ok && response.status !== 404) lastError = new Error(`openFDA: ${response.status}`);
-            } catch (error) {
-                lastError = error;
+            } else if (response.status !== 404) {
+                lastError = new Error(`openFDA: ${response.status}`);
             }
+        } catch (error) {
+            lastError = error;
         }
-        if (record) break;
     }
 
     if (!record) {
-        if (lastError && !candidates.length) {
-            throw new Error('Не удалось подключиться к медицинским базам. Проверь интернет и попробуй ещё раз.');
+        if (lastError) {
+            throw new Error(
+                'Не удалось подключиться к медицинским базам. Проверь интернет и попробуй ещё раз.'
+            );
         }
-        const suggestions = candidates.slice(0, 3).map(item => item.name).filter(Boolean);
-        const suggestionText = suggestions.length
-            ? `\nПохожие названия в RxNorm: ${suggestions.join('; ')}.`
-            : '';
+
         return {
-            answer: `В доступной базе FDA не найдена точная инструкция для «${clean}». Это не означает, что препарат не существует или не зарегистрирован в Казахстане. База openFDA содержит сведения о маркировке препаратов США. Уточни действующее вещество или проверь упаковку и официальную инструкцию.${suggestionText}`,
+            answer:
+                `Для «${clean}» не удалось найти подходящую запись в базе FDA.\n\n` +
+                'Это не означает, что препарат не существует или не зарегистрирован в Казахстане. ' +
+                'Попробуй уточнить действующее вещество или название производителя.',
             sources: [
-                { title: 'Поиск в openFDA', url: `https://api.fda.gov/drug/label.json?search=${encodeURIComponent(`openfda.brand_name:"${clean}"`)}&limit=5` },
-                { title: 'Поиск названия в RxNorm', url: `https://rxnav.nlm.nih.gov/REST/approximateTerm.json?term=${encodeURIComponent(clean)}&maxEntries=5` }
+                {
+                    title: 'Поиск в openFDA',
+                    url: `https://api.fda.gov/drug/label.json?search=${encodeURIComponent(`openfda.generic_name:"${searchName}"`)}&limit=5`
+                },
+                {
+                    title: 'Справочник RxNorm',
+                    url: 'https://rxnav.nlm.nih.gov/'
+                }
             ]
         };
     }
 
-    const first = value => Array.isArray(value) ? value.find(item => typeof item === 'string' && item.trim()) : value;
-    const brand = first(record.openfda?.brand_name) || clean;
-    const generic = first(record.openfda?.generic_name) || first(record.openfda?.substance_name) || 'Не указано в найденной записи';
-    const manufacturer = first(record.openfda?.manufacturer_name) || 'Не указан';
-    const route = (record.openfda?.route || []).join(', ') || 'Не указано';
+    const first = value =>
+        Array.isArray(value)
+            ? value.find(item =>
+                typeof item === 'string' && item.trim()
+            )
+            : value;
+
+    const brand = first(record.openfda?.brand_name) || searchName;
+
+    const generic =
+        first(record.openfda?.generic_name) ||
+        first(record.openfda?.substance_name) ||
+        'Не указано';
+
+    const manufacturer =
+        first(record.openfda?.manufacturer_name) || 'Не указан';
+
+    const route =
+        (record.openfda?.route || []).join(', ') || 'Не указано';
+
     const sections = [
-        ['Для чего применяется', first(record.indications_and_usage) || first(record.purpose)],
-        ['Действующее вещество', first(record.active_ingredient) || generic],
-        ['Противопоказания', first(record.contraindications)],
-        ['Предупреждения', first(record.warnings) || first(record.warnings_and_cautions)],
-        ['Возможные побочные реакции', first(record.adverse_reactions)]
+        ['Для чего применяется',
+            first(record.indications_and_usage) || first(record.purpose)],
+        ['Действующее вещество',
+            first(record.active_ingredient) || generic],
+        ['Противопоказания',
+            first(record.contraindications)],
+        ['Предупреждения',
+            first(record.warnings) || first(record.warnings_and_cautions)],
+        ['Возможные побочные реакции',
+            first(record.adverse_reactions)]
     ];
-    const answerParts = [
+
+    const answerParts = [];
+
+    if (recognized.correction) {
+        answerParts.push(
+            `Возможно, ты имела в виду «${recognized.correction}» (${searchName}).`
+        );
+    }
+
+    answerParts.push(
         `Найденная запись: ${brand}.`,
         `Общее название / вещество: ${generic}.`,
         `Производитель в записи: ${manufacturer}.`,
         `Путь применения, указанный в записи: ${route}.`
-    ];
+    );
+
     for (const [heading, value] of sections) {
-        if (value) answerParts.push(`${heading}: ${String(value).replace(/\s+/g, ' ').slice(0, 1200)}`);
+        if (value) {
+            answerParts.push(
+                `${heading}: ${String(value).replace(/\s+/g, ' ').slice(0, 1200)}`
+            );
+        }
     }
-    answerParts.push('Важно: это справочная запись FDA для рынка США. Она может не совпадать с составом и инструкцией препарата, продаваемого в Казахстане. Сверь название, дозировку и форму выпуска на своей упаковке. Не используй этот результат для самостоятельного назначения лечения.');
 
-    const sources = [
-        { title: 'Официальная запись маркировки openFDA', url: `https://api.fda.gov/drug/label.json?search=${encodeURIComponent(`openfda.brand_name:"${brand}"`)}&limit=5` },
-        { title: 'RxNorm — справочник названий лекарств', url: `https://rxnav.nlm.nih.gov/REST/approximateTerm.json?term=${encodeURIComponent(clean)}&maxEntries=5` },
-        { title: 'О том, как читать данные openFDA и об ограничениях', url: 'https://open.fda.gov/apis/drug/label/' }
-    ];
+    answerParts.push(
+        'Важно: это справочная запись FDA для рынка США. Она может не совпадать с составом и инструкцией препарата, продаваемого в Казахстане. Сверь название, дозировку и форму выпуска с официальной инструкцией. Не используй этот результат для самостоятельного назначения лечения.'
+    );
 
-    return { answer: answerParts.join('\n\n'), sources, matchedTerm };
+    return {
+        answer: answerParts.join('\n\n'),
+        sources: [
+            {
+                title: 'Официальная запись маркировки openFDA',
+                url: `https://api.fda.gov/drug/label.json?search=${encodeURIComponent(`openfda.generic_name:"${searchName}"`)}&limit=5`
+            },
+            {
+                title: 'Справочник RxNorm',
+                url: 'https://rxnav.nlm.nih.gov/'
+            },
+            {
+                title: 'Документация openFDA',
+                url: 'https://open.fda.gov/apis/drug/label/'
+            }
+        ],
+        matchedTerm: searchName
+    };
 }
+
+/* ==========================================
+   ОТОБРАЖЕНИЕ РЕЗУЛЬТАТА ПОИСКА
+   ========================================== */
 
 function renderMedicineAIResult(data, query) {
     const container = $('#medicine-results');
-    $('#medicine-status').style.display = 'none';
+    const status = $('#medicine-status');
+
+    if (!container || !status) return;
+
+    status.style.display = 'none';
+
     const sources = Array.isArray(data.sources) ? data.sources : [];
+
     const article = document.createElement('article');
     article.className = 'medicine-result-card';
+
     article.innerHTML = `
         <div class="medicine-result-top">
             <div class="medicine-art">✚</div>
-            <div><h3>${escapeHTML(query)}</h3><p>Медицинская справка · данные открытых источников</p></div>
+            <div>
+                <h3>${escapeHTML(query)}</h3>
+                <p>Медицинская справка · данные открытых источников</p>
+            </div>
         </div>
-        <div class="medicine-info medicine-ai-answer"><p>${formatAIText(data.answer)}</p></div>
-        ${sources.length ? `<div class="medicine-info"><h4>Источники</h4><ul class="misol-source-list">${sources.map(source => `<li><a href="${escapeHTML(source.url)}" target="_blank" rel="noopener noreferrer">${escapeHTML(source.title || source.url)}</a></li>`).join('')}</ul></div>` : ''}
-        <p class="medicine-source">✦ Справочная информация из открытых баз США. Она не подтверждает регистрацию препарата в Казахстане и не заменяет официальную инструкцию.</p>
+
+        <div class="medicine-info medicine-ai-answer">
+            <p>${formatAIText(data.answer)}</p>
+        </div>
+
+        ${sources.length ? `
+            <div class="medicine-info">
+                <h4>Источники</h4>
+                <ul class="misol-source-list">
+                    ${sources.map(source => `
+                        <li>
+                            <a href="${escapeHTML(source.url)}"
+                               target="_blank"
+                               rel="noopener noreferrer">
+                                ${escapeHTML(source.title || source.url)}
+                            </a>
+                        </li>
+                    `).join('')}
+                </ul>
+            </div>
+        ` : ''}
+
+        <p class="medicine-source">
+            ✦ Справочная информация из открытых баз США.
+            Она не подтверждает регистрацию препарата в Казахстане
+            и не заменяет официальную инструкцию.
+        </p>
+
         <button class="favorite-button">♡ В избранное</button>
     `;
+
     const favButton = article.querySelector('.favorite-button');
     const key = `ai-${query.toLowerCase()}`;
+
     const syncFavorite = () => {
         const saved = favorites.some(item => item.key === key);
+
         favButton.classList.toggle('saved', saved);
-        favButton.textContent = saved ? '♥ В избранном' : '♡ В избранное';
+        favButton.textContent = saved
+            ? '♥ В избранном'
+            : '♡ В избранное';
     };
+
     favButton.addEventListener('click', () => {
         toggleFavorite({ key, name: query });
         syncFavorite();
     });
+
     syncFavorite();
     container.replaceChildren(article);
 }
 
+/* ==========================================
+   ФОРМА ПОИСКА ЛЕКАРСТВ
+   ========================================== */
+
 async function searchMedicine(name) {
-    const query = name.trim();
+    const query = String(name || '').trim();
+
     if (!query) {
-        showMedicineMessage('Введите название препарата', 'Например: Мисол, Антигриппин или флуоксетин.');
+        showMedicineMessage(
+            'Введите название препарата',
+            'Например: парацетамол, ибупрофен или флуоксетин.'
+        );
         return;
     }
 
-    const button = $('#medicine-form button');
-    button.disabled = true;
-    const oldText = button.textContent;
-    button.textContent = 'Ищем...';
-    showMedicineMessage('MISOL Pharma ищет препарат', 'Проверяем открытые базы RxNorm и FDA. Результаты могут относиться к рынку США.', true);
+    const form = $('#medicine-form');
+    const button = form?.querySelector('button');
+
+    if (button) {
+        button.disabled = true;
+        button.textContent = 'Ищем...';
+    }
+
+    showMedicineMessage(
+        'MISOL Pharma ищет препарат',
+        'Проверяем открытые медицинские базы. Результаты могут относиться к рынку США.',
+        true
+    );
 
     try {
         const data = await askMISOL(query, 'medicine');
         renderMedicineAIResult(data, query);
     } catch (error) {
         console.error('MISOL Search:', error);
-        showMedicineMessage('Не удалось выполнить поиск', error.message.includes('Failed to fetch')
-            ? 'Не удалось подключиться к открытым медицинским базам. Проверь интернет и повтори попытку.'
-            : error.message);
+
+        showMedicineMessage(
+            'Не удалось выполнить поиск',
+            error.message.includes('Failed to fetch')
+                ? 'Не удалось подключиться к открытым медицинским базам. Проверь интернет и повтори попытку.'
+                : error.message
+        );
     } finally {
-        button.disabled = false;
-        button.textContent = oldText || 'Найти';
+        if (button) {
+            button.disabled = false;
+            button.textContent = 'Найти';
+        }
     }
 }
 
-$('#medicine-form').addEventListener('submit', event => {
-    event.preventDefault();
-    searchMedicine($('#medicine-search').value);
-});
+const medicineForm = $('#medicine-form');
+
+if (medicineForm) {
+    medicineForm.addEventListener('submit', event => {
+        event.preventDefault();
+
+        const input = $('#medicine-search');
+        if (input) searchMedicine(input.value);
+    });
+}
 
 document.querySelectorAll('.search-chip').forEach(button => {
     button.addEventListener('click', () => {
-        $('#medicine-search').value = button.dataset.search;
+        const input = $('#medicine-search');
+
+        if (!input) return;
+
+        input.value = button.dataset.search;
         searchMedicine(button.dataset.search);
     });
 });
@@ -303,34 +660,40 @@ document.querySelectorAll('.search-chip').forEach(button => {
    НАПОМИНАНИЯ
    ========================================== */
 
-$('#reminder-form').addEventListener('submit', event => {
-    event.preventDefault();
+const reminderForm = $('#reminder-form');
 
-    const item = {
-        id: Date.now(),
-        name: $('#reminder-name').value.trim(),
-        time: $('#reminder-time').value,
-        date: $('#reminder-date').value,
-        note: $('#reminder-note').value.trim(),
-        done: false,
-        notified: false
-    };
+if (reminderForm) {
+    reminderForm.addEventListener('submit', event => {
+        event.preventDefault();
 
-    if (!item.name || !item.time || !item.date) return;
+        const item = {
+            id: Date.now(),
+            name: $('#reminder-name').value.trim(),
+            time: $('#reminder-time').value,
+            date: $('#reminder-date').value,
+            note: $('#reminder-note').value.trim(),
+            done: false,
+            notified: false
+        };
 
-    reminders.push(item);
-    saveData('misol_reminders', reminders);
+        if (!item.name || !item.time || !item.date) return;
 
-    event.target.reset();
-    renderReminders();
-    renderHome();
-    renderCalendar();
+        reminders.push(item);
+        saveData('misol_reminders', reminders);
 
-    alert('Напоминание сохранено!');
-});
+        event.target.reset();
+
+        renderReminders();
+        renderHome();
+        renderCalendar();
+
+        alert('Напоминание сохранено!');
+    });
+}
 
 function renderReminders() {
     const container = $('#reminder-list');
+    if (!container) return;
 
     if (!reminders.length) {
         container.innerHTML = `
@@ -346,9 +709,12 @@ function renderReminders() {
     container.innerHTML = '';
 
     [...reminders]
-        .sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time))
+        .sort((a, b) =>
+            (a.date + a.time).localeCompare(b.date + b.time)
+        )
         .forEach(item => {
             const element = document.createElement('div');
+
             element.className = `reminder-item ${item.done ? 'done' : ''}`;
 
             element.innerHTML = `
@@ -358,17 +724,23 @@ function renderReminders() {
                     ${item.note ? `<p>${escapeHTML(item.note)}</p>` : ''}
                     <p>${item.done ? '✓ Приём отмечен' : 'Ожидает отметки'}</p>
                 </div>
+
                 <div class="reminder-actions">
-                    <button class="small-action">${item.done ? 'Отменить отметку' : 'Принято'}</button>
+                    <button class="small-action">
+                        ${item.done ? 'Отменить отметку' : 'Принято'}
+                    </button>
                     <button class="small-action delete">Удалить</button>
                 </div>
             `;
 
-            const [doneButton, deleteButton] = element.querySelectorAll('button');
+            const [doneButton, deleteButton] =
+                element.querySelectorAll('button');
 
             doneButton.addEventListener('click', () => {
                 item.done = !item.done;
+
                 saveData('misol_reminders', reminders);
+
                 renderReminders();
                 renderHome();
                 renderCalendar();
@@ -377,8 +749,12 @@ function renderReminders() {
             deleteButton.addEventListener('click', () => {
                 if (!confirm('Удалить это напоминание?')) return;
 
-                reminders = reminders.filter(reminder => reminder.id !== item.id);
+                reminders = reminders.filter(
+                    reminder => reminder.id !== item.id
+                );
+
                 saveData('misol_reminders', reminders);
+
                 renderReminders();
                 renderHome();
                 renderCalendar();
@@ -390,10 +766,13 @@ function renderReminders() {
 
 function renderHome() {
     const container = $('#home-reminders');
+    if (!container) return;
 
     const upcoming = reminders
         .filter(item => !item.done)
-        .sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time))
+        .sort((a, b) =>
+            (a.date + a.time).localeCompare(b.date + b.time)
+        )
         .slice(0, 4);
 
     if (!upcoming.length) {
@@ -401,12 +780,21 @@ function renderHome() {
             <div class="medicine-status">
                 <div class="empty-icon">◷</div>
                 <h3>Пока нет напоминаний</h3>
-                <p>Добавь назначение, чтобы видеть его здесь.</p>
-                <button class="secondary-button" data-go="reminders">＋ Добавить напоминание</button>
+                <p>Добавь напоминание, чтобы видеть его здесь.</p>
+                <button class="secondary-button" data-go="reminders">
+                    ＋ Добавить напоминание
+                </button>
             </div>
         `;
 
-        container.querySelector('[data-go]').addEventListener('click', () => openPage('reminders'));
+        const goButton = container.querySelector('[data-go]');
+
+        if (goButton) {
+            goButton.addEventListener('click', () =>
+                openPage('reminders')
+            );
+        }
+
         return;
     }
 
@@ -418,7 +806,9 @@ function renderHome() {
     `).join('');
 }
 
-/* УВЕДОМЛЕНИЯ БРАУЗЕРА */
+/* ==========================================
+   УВЕДОМЛЕНИЯ БРАУЗЕРА
+   ========================================== */
 
 async function enableNotifications() {
     if (!('Notification' in window)) {
@@ -429,16 +819,22 @@ async function enableNotifications() {
     const permission = await Notification.requestPermission();
 
     if (permission === 'granted') {
-        alert('Уведомления разрешены. Оставляй сайт открытым для проверки напоминаний.');
+        alert(
+            'Уведомления разрешены. Оставляй сайт открытым для проверки напоминаний.'
+        );
     } else {
         alert('Разрешение на уведомления не получено.');
     }
 }
 
 function checkReminders() {
-    if (!('Notification' in window) || Notification.permission !== 'granted') return;
+    if (
+        !('Notification' in window) ||
+        Notification.permission !== 'granted'
+    ) return;
 
     const now = new Date();
+
     const today = [
         now.getFullYear(),
         String(now.getMonth() + 1).padStart(2, '0'),
@@ -467,7 +863,12 @@ function checkReminders() {
 if ('Notification' in window) {
     const notificationButton = $('.notification-button');
 
-    notificationButton.addEventListener('click', enableNotifications);
+    if (notificationButton) {
+        notificationButton.addEventListener(
+            'click',
+            enableNotifications
+        );
+    }
 }
 
 setInterval(checkReminders, 30000);
@@ -479,10 +880,15 @@ setInterval(checkReminders, 30000);
 let calendarDate = new Date();
 
 function renderCalendar() {
+    const monthElement = $('#calendar-month');
+    const grid = $('#calendar-grid');
+
+    if (!monthElement || !grid) return;
+
     const year = calendarDate.getFullYear();
     const month = calendarDate.getMonth();
 
-    $('#calendar-month').textContent = new Intl.DateTimeFormat('ru-RU', {
+    monthElement.textContent = new Intl.DateTimeFormat('ru-RU', {
         month: 'long',
         year: 'numeric'
     }).format(calendarDate);
@@ -491,10 +897,11 @@ function renderCalendar() {
     const daysInMonth = new Date(year, month + 1, 0).getDate();
     const offset = (firstDay.getDay() + 6) % 7;
 
-    const grid = $('#calendar-grid');
     const names = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'];
 
-    grid.innerHTML = names.map(name => `<div class="calendar-day-name">${name}</div>`).join('');
+    grid.innerHTML = names.map(name =>
+        `<div class="calendar-day-name">${name}</div>`
+    ).join('');
 
     for (let i = 0; i < offset; i++) {
         grid.innerHTML += '<div class="calendar-day empty"></div>';
@@ -503,15 +910,21 @@ function renderCalendar() {
     const today = new Date();
 
     for (let day = 1; day <= daysInMonth; day++) {
-        const dateKey = `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
-        const hasEvent = reminders.some(item => item.date === dateKey);
+        const dateKey =
+            `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
 
-        const isToday = today.getFullYear() === year &&
+        const hasEvent = reminders.some(
+            item => item.date === dateKey
+        );
+
+        const isToday =
+            today.getFullYear() === year &&
             today.getMonth() === month &&
             today.getDate() === day;
 
         grid.innerHTML += `
-            <button class="calendar-day ${hasEvent ? 'has-event' : ''} ${isToday ? 'today' : ''}"
+            <button
+                class="calendar-day ${hasEvent ? 'has-event' : ''} ${isToday ? 'today' : ''}"
                 data-date="${dateKey}">
                 ${day}
             </button>
@@ -519,73 +932,99 @@ function renderCalendar() {
     }
 
     grid.querySelectorAll('[data-date]').forEach(button => {
-        button.addEventListener('click', () => renderCalendarEvents(button.dataset.date));
+        button.addEventListener('click', () =>
+            renderCalendarEvents(button.dataset.date)
+        );
     });
 
-    renderCalendarEvents(today.getFullYear() === year && today.getMonth() === month
-        ? `${year}-${String(month + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`
-        : `${year}-${String(month + 1).padStart(2, '0')}-01`);
+    const selectedDate =
+        today.getFullYear() === year && today.getMonth() === month
+            ? `${year}-${String(month + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`
+            : `${year}-${String(month + 1).padStart(2, '0')}-01`;
+
+    renderCalendarEvents(selectedDate);
 }
 
 function renderCalendarEvents(date) {
     const container = $('#calendar-events');
+    if (!container) return;
+
     const events = reminders.filter(item => item.date === date);
 
-    container.innerHTML = `<h3>События на ${escapeHTML(date)}</h3>`;
+    container.innerHTML =
+        `<h3>События на ${escapeHTML(date)}</h3>`;
 
     if (!events.length) {
-        container.innerHTML += '<p class="muted">На эту дату событий нет.</p>';
+        container.innerHTML +=
+            '<p class="muted">На эту дату событий нет.</p>';
         return;
     }
 
     events.forEach(item => {
         container.innerHTML += `
             <div class="calendar-event">
-                <strong>${escapeHTML(item.time)} · ${escapeHTML(item.name)}</strong>
-                <p class="muted">${item.done ? 'Приём отмечен' : 'Ожидает отметки'}</p>
+                <strong>
+                    ${escapeHTML(item.time)} · ${escapeHTML(item.name)}
+                </strong>
+                <p class="muted">
+                    ${item.done ? 'Приём отмечен' : 'Ожидает отметки'}
+                </p>
             </div>
         `;
     });
 }
 
-$('#calendar-prev').addEventListener('click', () => {
-    calendarDate.setMonth(calendarDate.getMonth() - 1);
-    renderCalendar();
-});
+const calendarPrev = $('#calendar-prev');
+const calendarNext = $('#calendar-next');
 
-$('#calendar-next').addEventListener('click', () => {
-    calendarDate.setMonth(calendarDate.getMonth() + 1);
-    renderCalendar();
-});
+if (calendarPrev) {
+    calendarPrev.addEventListener('click', () => {
+        calendarDate.setMonth(calendarDate.getMonth() - 1);
+        renderCalendar();
+    });
+}
+
+if (calendarNext) {
+    calendarNext.addEventListener('click', () => {
+        calendarDate.setMonth(calendarDate.getMonth() + 1);
+        renderCalendar();
+    });
+}
 
 /* ==========================================
    ДНЕВНИК ЗДОРОВЬЯ
    ========================================== */
 
-$('#health-form').addEventListener('submit', event => {
-    event.preventDefault();
+const healthForm = $('#health-form');
 
-    const entry = {
-        id: Date.now(),
-        feeling: $('#health-feeling').value,
-        note: $('#health-note').value.trim(),
-        date: new Date().toLocaleString('ru-RU')
-    };
+if (healthForm) {
+    healthForm.addEventListener('submit', event => {
+        event.preventDefault();
 
-    healthEntries.unshift(entry);
-    saveData('misol_health', healthEntries);
+        const entry = {
+            id: Date.now(),
+            feeling: $('#health-feeling').value,
+            note: $('#health-note').value.trim(),
+            date: new Date().toLocaleString('ru-RU')
+        };
 
-    event.target.reset();
-    renderHealth();
+        healthEntries.unshift(entry);
+        saveData('misol_health', healthEntries);
 
-    alert('Запись сохранена!');
-});
+        event.target.reset();
+        renderHealth();
+
+        alert('Запись сохранена!');
+    });
+}
 
 function renderHealth() {
     const container = $('#health-history');
+    if (!container) return;
 
     if (!healthEntries.length) {
-        container.innerHTML = '<p class="muted">Записей пока нет.</p>';
+        container.innerHTML =
+            '<p class="muted">Записей пока нет.</p>';
         return;
     }
 
@@ -614,18 +1053,30 @@ const chatInput = $('#chat-input');
 const chatMessages = $('#chat-messages');
 
 function addChatMessage(text, className, sources = []) {
+    if (!chatMessages) return;
+
     const message = document.createElement('div');
     message.className = className;
+
     const body = document.createElement('div');
     body.innerHTML = formatAIText(text);
+
     message.appendChild(body);
 
     if (sources.length) {
         const links = document.createElement('div');
         links.className = 'misol-chat-sources';
-        links.innerHTML = '<strong>Источники:</strong> ' + sources.map(source =>
-            `<a href="${escapeHTML(source.url)}" target="_blank" rel="noopener noreferrer">${escapeHTML(source.title || source.url)}</a>`
-        ).join(' · ');
+
+        links.innerHTML =
+            '<strong>Источники:</strong> ' +
+            sources.map(source => `
+                <a href="${escapeHTML(source.url)}"
+                   target="_blank"
+                   rel="noopener noreferrer">
+                    ${escapeHTML(source.title || source.url)}
+                </a>
+            `).join(' · ');
+
         message.appendChild(links);
     }
 
@@ -633,62 +1084,84 @@ function addChatMessage(text, className, sources = []) {
     chatMessages.scrollTop = chatMessages.scrollHeight;
 }
 
-chatForm.addEventListener('submit', async event => {
-    event.preventDefault();
-    const question = chatInput.value.trim();
-    if (!question) return;
+if (chatForm && chatInput && chatMessages) {
+    chatForm.addEventListener('submit', async event => {
+        event.preventDefault();
 
-    addChatMessage(question, 'user-message');
-    chatInput.value = '';
+        const question = chatInput.value.trim();
+        if (!question) return;
 
-    const sendButton = chatForm.querySelector('button[type="submit"], button');
-    if (sendButton) sendButton.disabled = true;
+        addChatMessage(question, 'user-message');
+        chatInput.value = '';
 
-    const waiting = document.createElement('div');
-    waiting.className = 'ai-message';
-    waiting.textContent = 'MISOL AI проверяет доступные медицинские источники…';
-    chatMessages.appendChild(waiting);
-
-    try {
-        const data = await askMISOL(question, 'chat');
-        waiting.remove();
-        addChatMessage(data.answer, 'ai-message', data.sources || []);
-    } catch (error) {
-        waiting.remove();
-        addChatMessage(
-            `Пока не удалось получить справочные данные: ${error.message}. Попробуй задать вопрос о конкретном лекарстве или действующем веществе.`,
-            'ai-message'
+        const sendButton = chatForm.querySelector(
+            'button[type="submit"], button'
         );
-        console.error('MISOL AI chat:', error);
-    } finally {
-        if (sendButton) sendButton.disabled = false;
-    }
-});
+
+        if (sendButton) sendButton.disabled = true;
+
+        const waiting = document.createElement('div');
+        waiting.className = 'ai-message';
+        waiting.textContent =
+            'MISOL AI проверяет доступные медицинские источники…';
+
+        chatMessages.appendChild(waiting);
+
+        try {
+            const data = await askMISOL(question, 'chat');
+
+            waiting.remove();
+
+            addChatMessage(
+                data.answer,
+                'ai-message',
+                data.sources || []
+            );
+        } catch (error) {
+            waiting.remove();
+
+            addChatMessage(
+                `Пока не удалось получить справочные данные: ${error.message}. Попробуй задать вопрос о конкретном лекарстве или действующем веществе.`,
+                'ai-message'
+            );
+
+            console.error('MISOL AI chat:', error);
+        } finally {
+            if (sendButton) sendButton.disabled = false;
+        }
+    });
+}
 
 /* ==========================================
    НАСТРОЙКИ И ОЧИСТКА
    ========================================== */
 
-$('#clear-data').addEventListener('click', () => {
-    const confirmed = confirm('Удалить все сохранённые напоминания, записи здоровья и избранное?');
+const clearDataButton = $('#clear-data');
 
-    if (!confirmed) return;
+if (clearDataButton) {
+    clearDataButton.addEventListener('click', () => {
+        const confirmed = confirm(
+            'Удалить все сохранённые напоминания, записи здоровья и избранное?'
+        );
 
-    localStorage.removeItem('misol_reminders');
-    localStorage.removeItem('misol_health');
-    localStorage.removeItem('misol_favorites');
+        if (!confirmed) return;
 
-    reminders = [];
-    healthEntries = [];
-    favorites = [];
+        localStorage.removeItem('misol_reminders');
+        localStorage.removeItem('misol_health');
+        localStorage.removeItem('misol_favorites');
 
-    renderReminders();
-    renderHealth();
-    renderHome();
-    renderCalendar();
+        reminders = [];
+        healthEntries = [];
+        favorites = [];
 
-    alert('Локальные данные очищены.');
-});
+        renderReminders();
+        renderHealth();
+        renderHome();
+        renderCalendar();
+
+        alert('Локальные данные очищены.');
+    });
+}
 
 /* ==========================================
    ПЕРВЫЙ ЗАПУСК
