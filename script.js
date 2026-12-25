@@ -1,4 +1,3 @@
-
 /* ==========================================
    MISOL AI — ОСНОВНАЯ ЛОГИКА ПРИЛОЖЕНИЯ
    ========================================== */
@@ -99,7 +98,7 @@ function getText(value, limit = 900) {
 }
 
 /* ==========================================
-   MISOL SEARCH — ПОИСК ЧЕРЕЗ НАСТОЯЩИЙ ИИ
+   MISOL SEARCH — ПОИСК ЛЕКАРСТВ
    ========================================== */
 
 function showMedicineMessage(title, message, loading = false) {
@@ -120,16 +119,114 @@ function formatAIText(value) {
 }
 
 async function askMISOL(question, mode = 'medicine') {
-    const response = await fetch('/api/ask', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ question, mode })
-    });
+    // GitHub Pages не запускает server.js, поэтому используем открытые API напрямую.
+    // Никаких секретных ключей или платных API в браузере нет.
+    const clean = String(question || '').trim();
+    if (!clean) throw new Error('Введите название препарата или вопрос.');
 
-    const data = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(data.error || `Ошибка сервера (${response.status})`);
-    if (!data.answer) throw new Error('ИИ вернул пустой ответ. Попробуй ещё раз.');
-    return data;
+    const rxUrl = new URL('https://rxnav.nlm.nih.gov/REST/approximateTerm.json');
+    rxUrl.searchParams.set('term', clean);
+    rxUrl.searchParams.set('maxEntries', '5');
+
+    let candidates = [];
+    try {
+        const rxResponse = await fetch(rxUrl.toString(), { headers: { 'Accept': 'application/json' } });
+        if (rxResponse.ok) {
+            const rxData = await rxResponse.json();
+            candidates = rxData?.approximateGroup?.candidate || [];
+        }
+    } catch (error) {
+        console.warn('RxNorm недоступен:', error);
+    }
+
+    const terms = [];
+    terms.push(clean);
+    candidates
+        .filter(item => item.name && Number(item.score || 0) > 0)
+        .slice(0, 3)
+        .forEach(item => {
+            const ingredient = String(item.name).replace(/\s*\[[^\]]+\]/g, '').replace(/\s+\d+(?:\.\d+)?\s*(?:MG|MCG|G|ML).*$/i, '').trim();
+            if (ingredient && !terms.some(value => value.toLowerCase() === ingredient.toLowerCase())) terms.push(ingredient);
+        });
+
+    const fields = [
+        'openfda.brand_name',
+        'openfda.generic_name',
+        'openfda.substance_name'
+    ];
+    let record = null;
+    let matchedTerm = clean;
+    let lastError = null;
+
+    for (const term of terms.slice(0, 4)) {
+        const safeTerm = term.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+        for (const field of fields) {
+            const url = new URL('https://api.fda.gov/drug/label.json');
+            url.searchParams.set('search', `${field}:"${safeTerm}"`);
+            url.searchParams.set('limit', '5');
+            try {
+                const response = await fetch(url.toString(), { headers: { 'Accept': 'application/json' } });
+                const data = await response.json().catch(() => ({}));
+                if (response.ok && Array.isArray(data.results) && data.results.length) {
+                    record = data.results[0];
+                    matchedTerm = term;
+                    break;
+                }
+                if (!response.ok && response.status !== 404) lastError = new Error(`openFDA: ${response.status}`);
+            } catch (error) {
+                lastError = error;
+            }
+        }
+        if (record) break;
+    }
+
+    if (!record) {
+        if (lastError && !candidates.length) {
+            throw new Error('Не удалось подключиться к медицинским базам. Проверь интернет и попробуй ещё раз.');
+        }
+        const suggestions = candidates.slice(0, 3).map(item => item.name).filter(Boolean);
+        const suggestionText = suggestions.length
+            ? `\nПохожие названия в RxNorm: ${suggestions.join('; ')}.`
+            : '';
+        return {
+            answer: `В доступной базе FDA не найдена точная инструкция для «${clean}». Это не означает, что препарат не существует или не зарегистрирован в Казахстане. База openFDA содержит сведения о маркировке препаратов США. Уточни действующее вещество или проверь упаковку и официальную инструкцию.${suggestionText}`,
+            sources: [
+                { title: 'Поиск в openFDA', url: `https://api.fda.gov/drug/label.json?search=${encodeURIComponent(`openfda.brand_name:"${clean}"`)}&limit=5` },
+                { title: 'Поиск названия в RxNorm', url: `https://rxnav.nlm.nih.gov/REST/approximateTerm.json?term=${encodeURIComponent(clean)}&maxEntries=5` }
+            ]
+        };
+    }
+
+    const first = value => Array.isArray(value) ? value.find(item => typeof item === 'string' && item.trim()) : value;
+    const brand = first(record.openfda?.brand_name) || clean;
+    const generic = first(record.openfda?.generic_name) || first(record.openfda?.substance_name) || 'Не указано в найденной записи';
+    const manufacturer = first(record.openfda?.manufacturer_name) || 'Не указан';
+    const route = (record.openfda?.route || []).join(', ') || 'Не указано';
+    const sections = [
+        ['Для чего применяется', first(record.indications_and_usage) || first(record.purpose)],
+        ['Действующее вещество', first(record.active_ingredient) || generic],
+        ['Противопоказания', first(record.contraindications)],
+        ['Предупреждения', first(record.warnings) || first(record.warnings_and_cautions)],
+        ['Возможные побочные реакции', first(record.adverse_reactions)]
+    ];
+    const answerParts = [
+        `Найденная запись: ${brand}.`,
+        `Общее название / вещество: ${generic}.`,
+        `Производитель в записи: ${manufacturer}.`,
+        `Путь применения, указанный в записи: ${route}.`
+    ];
+    for (const [heading, value] of sections) {
+        if (value) answerParts.push(`${heading}: ${String(value).replace(/\s+/g, ' ').slice(0, 1200)}`);
+    }
+    answerParts.push('Важно: это справочная запись FDA для рынка США. Она может не совпадать с составом и инструкцией препарата, продаваемого в Казахстане. Сверь название, дозировку и форму выпуска на своей упаковке. Не используй этот результат для самостоятельного назначения лечения.');
+
+    const sources = [
+        { title: 'Официальная запись маркировки openFDA', url: `https://api.fda.gov/drug/label.json?search=${encodeURIComponent(`openfda.brand_name:"${brand}"`)}&limit=5` },
+        { title: 'RxNorm — справочник названий лекарств', url: `https://rxnav.nlm.nih.gov/REST/approximateTerm.json?term=${encodeURIComponent(clean)}&maxEntries=5` },
+        { title: 'О том, как читать данные openFDA и об ограничениях', url: 'https://open.fda.gov/apis/drug/label/' }
+    ];
+
+    return { answer: answerParts.join('\n\n'), sources, matchedTerm };
 }
 
 function renderMedicineAIResult(data, query) {
@@ -141,11 +238,11 @@ function renderMedicineAIResult(data, query) {
     article.innerHTML = `
         <div class="medicine-result-top">
             <div class="medicine-art">✚</div>
-            <div><h3>${escapeHTML(query)}</h3><p>Ответ MISOL AI · поиск в интернете</p></div>
+            <div><h3>${escapeHTML(query)}</h3><p>Медицинская справка · данные открытых источников</p></div>
         </div>
         <div class="medicine-info medicine-ai-answer"><p>${formatAIText(data.answer)}</p></div>
         ${sources.length ? `<div class="medicine-info"><h4>Источники</h4><ul class="misol-source-list">${sources.map(source => `<li><a href="${escapeHTML(source.url)}" target="_blank" rel="noopener noreferrer">${escapeHTML(source.title || source.url)}</a></li>`).join('')}</ul></div>` : ''}
-        <p class="medicine-source">✦ Ответ сформирован ИИ. Проверяй сведения по официальной инструкции и у врача/фармацевта.</p>
+        <p class="medicine-source">✦ Справочная информация из открытых баз США. Она не подтверждает регистрацию препарата в Казахстане и не заменяет официальную инструкцию.</p>
         <button class="favorite-button">♡ В избранное</button>
     `;
     const favButton = article.querySelector('.favorite-button');
@@ -173,16 +270,16 @@ async function searchMedicine(name) {
     const button = $('#medicine-form button');
     button.disabled = true;
     const oldText = button.textContent;
-    button.textContent = 'ИИ ищет...';
-    showMedicineMessage('MISOL AI ищет препарат', 'Искусственный интеллект анализирует название и ищет сведения в доступных медицинских источниках. Это может занять несколько секунд.', true);
+    button.textContent = 'Ищем...';
+    showMedicineMessage('MISOL Pharma ищет препарат', 'Проверяем открытые базы RxNorm и FDA. Результаты могут относиться к рынку США.', true);
 
     try {
         const data = await askMISOL(query, 'medicine');
         renderMedicineAIResult(data, query);
     } catch (error) {
         console.error('MISOL Search:', error);
-        showMedicineMessage('Не удалось получить ответ ИИ', error.message.includes('Failed to fetch')
-            ? 'Не удалось связаться с сервером MISOL AI. Проверь подключение к интернету или попробуй позже.'
+        showMedicineMessage('Не удалось выполнить поиск', error.message.includes('Failed to fetch')
+            ? 'Не удалось подключиться к открытым медицинским базам. Проверь интернет и повтори попытку.'
             : error.message);
     } finally {
         button.disabled = false;
@@ -509,7 +606,7 @@ function renderHealth() {
 }
 
 /* ==========================================
-   MISOL AI — НАСТОЯЩИЙ ИИ-ЧАТ
+   MISOL AI — ЧАТ
    ========================================== */
 
 const chatForm = $('#chat-form');
@@ -522,6 +619,7 @@ function addChatMessage(text, className, sources = []) {
     const body = document.createElement('div');
     body.innerHTML = formatAIText(text);
     message.appendChild(body);
+
     if (sources.length) {
         const links = document.createElement('div');
         links.className = 'misol-chat-sources';
@@ -530,6 +628,7 @@ function addChatMessage(text, className, sources = []) {
         ).join(' · ');
         message.appendChild(links);
     }
+
     chatMessages.appendChild(message);
     chatMessages.scrollTop = chatMessages.scrollHeight;
 }
@@ -541,11 +640,13 @@ chatForm.addEventListener('submit', async event => {
 
     addChatMessage(question, 'user-message');
     chatInput.value = '';
+
     const sendButton = chatForm.querySelector('button[type="submit"], button');
     if (sendButton) sendButton.disabled = true;
+
     const waiting = document.createElement('div');
     waiting.className = 'ai-message';
-    waiting.textContent = 'MISOL AI думает и ищет информацию…';
+    waiting.textContent = 'MISOL AI проверяет доступные медицинские источники…';
     chatMessages.appendChild(waiting);
 
     try {
@@ -554,7 +655,10 @@ chatForm.addEventListener('submit', async event => {
         addChatMessage(data.answer, 'ai-message', data.sources || []);
     } catch (error) {
         waiting.remove();
-        addChatMessage(`Не удалось связаться с ИИ: ${error.message}. Проверь подключение к интернету и доступность облачного сервера MISOL AI.`, 'ai-message');
+        addChatMessage(
+            `Пока не удалось получить справочные данные: ${error.message}. Попробуй задать вопрос о конкретном лекарстве или действующем веществе.`,
+            'ai-message'
+        );
         console.error('MISOL AI chat:', error);
     } finally {
         if (sendButton) sendButton.disabled = false;
@@ -586,7 +690,9 @@ $('#clear-data').addEventListener('click', () => {
     alert('Локальные данные очищены.');
 });
 
-/* ПЕРВЫЙ ЗАПУСК */
+/* ==========================================
+   ПЕРВЫЙ ЗАПУСК
+   ========================================== */
 
 renderHome();
 renderReminders();
@@ -595,15 +701,43 @@ renderCalendar();
 
 console.log('MISOL AI успешно запущен!');
 
+/* ==========================================
+   ДОПОЛНИТЕЛЬНЫЕ СТИЛИ
+   ========================================== */
 
-/* Подстройка для ответов настоящего ИИ */
 const misolDynamicStyle = document.createElement('style');
+
 misolDynamicStyle.textContent = `
-.medicine-ai-answer { line-height: 1.7; white-space: normal; }
-.misol-source-list { padding-left: 20px; }
-.misol-source-list li { margin: 7px 0; overflow-wrap: anywhere; }
-.misol-source-list a, .misol-chat-sources a { color: #69d9ff; text-decoration: underline; }
-.misol-chat-sources { margin-top: 10px; font-size: 12px; opacity: .9; line-height: 1.7; }
-.misol-chat-sources a { margin-left: 5px; }
+.medicine-ai-answer {
+    line-height: 1.7;
+    white-space: normal;
+}
+
+.misol-source-list {
+    padding-left: 20px;
+}
+
+.misol-source-list li {
+    margin: 7px 0;
+    overflow-wrap: anywhere;
+}
+
+.misol-source-list a,
+.misol-chat-sources a {
+    color: #69d9ff;
+    text-decoration: underline;
+}
+
+.misol-chat-sources {
+    margin-top: 10px;
+    font-size: 12px;
+    opacity: .9;
+    line-height: 1.7;
+}
+
+.misol-chat-sources a {
+    margin-left: 5px;
+}
 `;
+
 document.head.appendChild(misolDynamicStyle);
